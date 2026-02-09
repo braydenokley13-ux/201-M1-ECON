@@ -1,0 +1,2211 @@
+/************************************************************
+ * BOW BUSINESS STRATEGY SIMULATOR v5.0
+ * Online Candle Store: CandleCart.com · Grades 8–10
+ *
+ * - 5 chapters (months) of play
+ * - Separate “Run Month” simulation and “Check Chapter” MCQs
+ * - Random events affecting web traffic / inventory / costs
+ * - Economic concepts: budget constraint, opportunity cost,
+ *   incentives, marginal cost, fixed cost, option value,
+ *   progressive tax (Month 5)
+ * - StudentData structure with timestamps & analytics
+ * Font: Roboto
+ ************************************************************/
+
+//////////////////////////
+// SECTION 1: CONSTANTS, HEADERS, UTILITIES
+//////////////////////////
+
+const SHEET_START = 'START HERE';
+const SHEET_CH1   = 'Chapter 1 — Startup Launch';
+const SHEET_CH2   = 'Chapter 2 — Month 2 Reality Hits';
+const SHEET_CH3   = 'Chapter 3 — Restock and Risk';
+const SHEET_CH4   = 'Chapter 4 — Scaling or Stabilizing';
+const SHEET_CH5   = 'Chapter 5 — Final Month and Wrap-Up';
+const SHEET_DATA  = 'StudentData';
+
+const COLOR_PRIMARY   = '#2563eb';   // BOW Blue
+const COLOR_CORRECT   = '#16a34a';
+const COLOR_INCORRECT = '#dc2626';
+const COLOR_WARNING   = '#f59e0b';
+const COLOR_LIGHTGRAY = '#f3f4f6';
+const COLOR_GOLD      = '#fbbf24';
+const COLOR_DARK_GOLD = '#b45309';
+
+const CLAIM_CODES = [
+  'BOW2025-ALPHA',
+  'BOW2025-BRAVO',
+  'BOW2025-DELTA',
+  'BOW2025-OMEGA',
+  'BOW2025-ZETA'
+];
+
+// StudentData headers with timestamps
+const STUDENT_HEADERS = [
+  'Email','Name','LastUpdated',
+  'Ch1_Launch','Ch1_EndCash','Ch1_Score','Ch1_Passed','Ch1_Attempts','Ch1_CheckedAt',
+  'Ch2_Strategy','Ch2_Restock','Ch2_Event','Ch2_EndCash','Ch2_UnitsSold','Ch2_Bankrupt','Ch2_Score','Ch2_Passed','Ch2_Attempts','Ch2_CheckedAt',
+  'Ch3_Strategy','Ch3_Restock','Ch3_Event','Ch3_EndCash','Ch3_UnitsSold','Ch3_Bankrupt','Ch3_Score','Ch3_Passed','Ch3_Attempts','Ch3_CheckedAt',
+  'Ch4_Strategy','Ch4_Ads','Ch4_Price','Ch4_Event','Ch4_EndCash','Ch4_UnitsSold','Ch4_Score','Ch4_Passed','Ch4_Attempts','Ch4_CheckedAt',
+  'Ch5_Strategy','Ch5_Event','Ch5_EndCash','Ch5_TaxPaid','Ch5_Score','Ch5_Passed','Ch5_Attempts','Ch5_CheckedAt',
+  'FinalClaimCode'
+];
+
+function clean_(text) {
+  if (!text) return '';
+  return String(text).replace(/[<>]/g, '');
+}
+
+function timestamp_() {
+  return new Date().toISOString();
+}
+
+function randomChoice_(arr) {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
+//////////////////////////
+// SECTION 2: DATA & STYLE HELPERS
+//////////////////////////
+
+function getStudentSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(SHEET_DATA);
+  if (!sh) throw new Error('StudentData sheet not found. Run "Build / Refresh All Chapters + StudentData" from the menu.');
+  return sh;
+}
+
+function setupStudentData_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(SHEET_DATA);
+  if (!sh) {
+    sh = ss.insertSheet(SHEET_DATA);
+  }
+  sh.clearContents();
+  sh.clearFormats();
+  sh.getRange(1, 1, 1, STUDENT_HEADERS.length).setValues([STUDENT_HEADERS]);
+  sh.getRange(1, 1, 1, STUDENT_HEADERS.length)
+    .setFontWeight('bold')
+    .setFontFamily('Roboto')
+    .setBackground('#e5e7eb');
+}
+
+function getOrCreateStudentRow_(email, name) {
+  const sh = getStudentSheet_();
+  const data = sh.getDataRange().getValues(); // header + rows
+  for (let r = 1; r < data.length; r++) {
+    if (data[r][0] === email && data[r][1] === name) {
+      return r + 1; // 1-based
+    }
+  }
+  const newRow = sh.getLastRow() + 1;
+  sh.getRange(newRow, 1, 1, 2).setValues([[email, name]]);
+  return newRow;
+}
+
+function getColumnIndex_(headerName) {
+  const sh = getStudentSheet_();
+  const headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  const idx = headers.indexOf(headerName);
+  return idx === -1 ? null : idx + 1;
+}
+
+function setStudentValue_(row, header, value) {
+  const col = getColumnIndex_(header);
+  if (!col) return;
+  const sh = getStudentSheet_();
+  sh.getRange(row, col).setValue(value);
+}
+
+function incrementAttempts_(row, headerName) {
+  const col = getColumnIndex_(headerName);
+  if (!col) return;
+  const sh = getStudentSheet_();
+  const current = Number(sh.getRange(row, col).getValue()) || 0;
+  sh.getRange(row, col).setValue(current + 1);
+}
+
+function touchStudent_(row) {
+  setStudentValue_(row, 'LastUpdated', timestamp_());
+}
+
+function styleChapterSheet_(sheet) {
+  const maxRows = 140;
+  const maxCols = 10;
+  sheet.clearContents();
+  sheet.clearFormats();
+  sheet.getRange(1, 1, maxRows, maxCols)
+    .setFontFamily('Roboto')
+    .setFontSize(11)
+    .setWrap(true); // Global wrap for all text
+  sheet.setFrozenRows(3);
+  sheet.setColumnWidths(1, 5, 170);
+}
+
+// Data validation helpers
+function setABCDValidation_(range) {
+  const rule = SpreadsheetApp.newDataValidation()
+    .requireValueInList(['A', 'B', 'C', 'D'])
+    .setAllowInvalid(false)
+    .build();
+  range.setDataValidation(rule);
+}
+
+function setABCValidation_(range) {
+  const rule = SpreadsheetApp.newDataValidation()
+    .requireValueInList(['A', 'B', 'C'])
+    .setAllowInvalid(false)
+    .build();
+  range.setDataValidation(rule);
+}
+
+// MCQ layout helpers (one dropdown per question)
+function addMCQ_ABCD_(sheet, baseRow, questionText, options, answerCellA1) {
+  sheet.getRange('A' + baseRow).setValue(questionText).setWrap(true);
+  const answerCell = sheet.getRange(answerCellA1);
+  setABCDValidation_(answerCell);
+  sheet.getRange('A' + (baseRow + 1))
+    .setValue(
+      'A) ' + options[0] + '\n' +
+      'B) ' + options[1] + '\n' +
+      'C) ' + options[2] + '\n' +
+      'D) ' + options[3]
+    )
+    .setWrap(true);
+}
+
+function addMCQ_ABC_(sheet, baseRow, questionText, options, answerCellA1) {
+  sheet.getRange('A' + baseRow).setValue(questionText).setWrap(true);
+  const answerCell = sheet.getRange(answerCellA1);
+  setABCValidation_(answerCell);
+  sheet.getRange('A' + (baseRow + 1))
+    .setValue(
+      'A) ' + options[0] + '\n' +
+      'B) ' + options[1] + '\n' +
+      'C) ' + options[2]
+    )
+    .setWrap(true);
+}
+
+//////////////////////////
+// SECTION 3: EMAIL & RANDOM EVENTS
+//////////////////////////
+
+function sendStyledEmail_(to, subject, innerHtml) {
+  const html = `
+    <div style="font-family:Roboto,system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:20px;background:#f9fafb;">
+      <div style="max-width:640px;margin:0 auto;background:white;border-radius:16px;border:1px solid #e5e7eb;padding:20px 24px;box-shadow:0 12px 30px rgba(15,23,42,0.08);">
+        ${innerHtml}
+      </div>
+    </div>
+  `;
+  GmailApp.sendEmail(to, subject, 'Your email client does not support HTML.', { htmlBody: html });
+}
+
+// Random event generators
+function getMonth2Event_() {
+  const events = [
+    {
+      name: 'Influencer Shoutout',
+      description: 'A small creator posts about CandleCart.com. Extra people visit your site.',
+      demandMultiplier: 1.3,
+      inventoryMultiplier: 1.0
+    },
+    {
+      name: 'Checkout Bug',
+      description: 'Your checkout has a small glitch on phones. Some customers give up before paying.',
+      demandMultiplier: 0.8,
+      inventoryMultiplier: 1.0
+    },
+    {
+      name: 'Flash Sale Weekend',
+      description: 'You accidentally run a strong discount ad. More people rush to your site than expected.',
+      demandMultiplier: 1.25,
+      inventoryMultiplier: 1.0
+    },
+    {
+      name: 'Slow Shipping Warning',
+      description: 'Your shipping estimate looks slow at checkout. A few customers decide to wait.',
+      demandMultiplier: 0.9,
+      inventoryMultiplier: 1.0
+    },
+    {
+      name: 'Damaged Shipment',
+      description: 'Some of your restocked candles arrive damaged in the warehouse.',
+      demandMultiplier: 1.0,
+      inventoryMultiplier: 0.9
+    }
+  ];
+  return randomChoice_(events);
+}
+
+function getMonth3Event_() {
+  const events = [
+    {
+      name: 'Hosting Fee Increase',
+      description: 'Your website platform raises monthly hosting fees.',
+      fixedCostDelta: 12,
+      demandMultiplier: 1.0
+    },
+    {
+      name: 'Five-Star Review Burst',
+      description: 'A bunch of happy customers leave five-star reviews.',
+      fixedCostDelta: 0,
+      demandMultiplier: 1.1
+    },
+    {
+      name: 'Site Outage Half Day',
+      description: 'CandleCart.com is down for part of the day.',
+      fixedCostDelta: 0,
+      demandMultiplier: 0.9
+    }
+  ];
+  return randomChoice_(events);
+}
+
+function getMonth4Event_() {
+  const events = [
+    {
+      name: 'New Online Competitor',
+      description: 'Another candle site launches with similar products.',
+      demandDelta: -6
+    },
+    {
+      name: 'Holiday Shopping Wave',
+      description: 'Holiday gift shoppers are actively looking for candles.',
+      demandDelta: 9
+    },
+    {
+      name: 'Featured in Small Blog',
+      description: 'A niche blog lists CandleCart.com as a “cozy gift idea.”',
+      demandDelta: 5
+    }
+  ];
+  return randomChoice_(events);
+}
+
+function getMonth5Event_() {
+  const events = [
+    {
+      name: 'Small Youth-Business Tax Credit',
+      description: 'A simple youth-business tax credit slightly reduces what you owe.',
+      taxCredit: 10
+    },
+    {
+      name: 'Packaging Price Wiggle',
+      description: 'Your boxes and labels cost a bit more. Profit is slightly lower than expected.',
+      taxCredit: 0
+    },
+    {
+      name: 'Local News Feature',
+      description: 'A local paper writes about your “teen-run CandleCart.com” project.',
+      taxCredit: 0
+    }
+  ];
+  return randomChoice_(events);
+}
+
+//////////////////////////
+// SECTION 4: STUDENT INFO & GLOBAL MENU + SIDEBAR
+//////////////////////////
+
+function getStudentInfo_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const start = ss.getSheetByName(SHEET_START);
+  const ch1 = ss.getSheetByName(SHEET_CH1);
+  const ui = SpreadsheetApp.getUi();
+
+  let email = start ? start.getRange('B22').getDisplayValue().trim() : '';
+  let name  = ch1 ? ch1.getRange('B5').getDisplayValue().trim() : ''; // B5 = name
+
+  if (!email) {
+    const res = ui.prompt('What is your email?', 'We send your CandleCart.com game results here.', ui.ButtonSet.OK_CANCEL);
+    if (res.getSelectedButton() !== ui.Button.OK) throw new Error('Email required');
+    email = res.getResponseText().trim();
+    if (start) start.getRange('B22').setValue(email);
+  }
+
+  if (!name) {
+    const res = ui.prompt('What is your name?', 'This shows up in your results and on your Golden Ticket.', ui.ButtonSet.OK_CANCEL);
+    if (res.getSelectedButton() !== ui.Button.OK) throw new Error('Name required');
+    name = res.getResponseText().trim();
+    if (ch1) ch1.getRange('B5').setValue(name);
+  }
+
+  return { email, name };
+}
+
+// Menu + Sidebar
+function onOpen() {
+  const ui = SpreadsheetApp.getUi();
+  ui.createMenu('🚀 BOW Simulator')
+    .addItem('Open Simulator Sidebar', 'showSidebar')
+    .addSeparator()
+    .addItem('Build / Refresh All Chapters + StudentData', 'setupAllChapterLayouts')
+    .addSeparator()
+    .addItem('Run Month 2', 'runMonth2')
+    .addItem('Run Month 3', 'runMonth3')
+    .addItem('Run Month 4', 'runMonth4')
+    .addItem('Run Month 5', 'runMonth5')
+    .addSeparator()
+    .addItem('Check Chapter 1', 'checkChapter1')
+    .addItem('Check Chapter 2', 'checkChapter2')
+    .addItem('Check Chapter 3', 'checkChapter3')
+    .addItem('Check Chapter 4', 'checkChapter4')
+    .addItem('Check Chapter 5', 'checkChapter5')
+    .addSeparator()
+    .addItem('Final Completion Check', 'checkFinalCompletion')
+    .addSeparator()
+    .addItem('Open StudentData', 'openAnalytics')
+    .addToUi();
+}
+
+function showSidebar() {
+  const html = HtmlService.createHtmlOutput(getSidebarHtml_())
+    .setTitle('CandleCart Simulator');
+  SpreadsheetApp.getUi().showSidebar(html);
+}
+
+function getSidebarHtml_() {
+  return `
+    <style>
+      body { font-family: Roboto, system-ui, sans-serif; padding: 10px; }
+      button { width: 100%; margin: 4px 0; padding: 8px; font-size: 13px; border-radius: 6px; border: 1px solid #e5e7eb; background:#f9fafb; cursor:pointer; }
+      button:hover { background:#e5e7eb; }
+      h2 { color: ${COLOR_PRIMARY}; margin-top:0; }
+      hr { margin: 10px 0; border:none; border-top:1px solid #e5e7eb; }
+      .section-title { font-size:12px; text-transform:uppercase; color:#6b7280; margin-top:10px; }
+    </style>
+    <h2>CandleCart.com</h2>
+    <div class="section-title">Setup</div>
+    <button onclick="google.script.run.setupAllChapterLayouts()">🔧 Build / Refresh All Chapters + StudentData</button>
+    <hr>
+    <div class="section-title">Run Months</div>
+    <button onclick="google.script.run.runMonth2()">▶️ Run Month 2</button>
+    <button onclick="google.script.run.runMonth3()">▶️ Run Month 3</button>
+    <button onclick="google.script.run.runMonth4()">▶️ Run Month 4</button>
+    <button onclick="google.script.run.runMonth5()">▶️ Run Month 5</button>
+    <hr>
+    <div class="section-title">Check Chapters</div>
+    <button onclick="google.script.run.checkChapter1()">✅ Check Chapter 1</button>
+    <button onclick="google.script.run.checkChapter2()">✅ Check Chapter 2</button>
+    <button onclick="google.script.run.checkChapter3()">✅ Check Chapter 3</button>
+    <button onclick="google.script.run.checkChapter4()">✅ Check Chapter 4</button>
+    <button onclick="google.script.run.checkChapter5()">✅ Check Chapter 5</button>
+    <hr>
+    <div class="section-title">Finish</div>
+    <button onclick="google.script.run.checkFinalCompletion()">🎫 Final Completion Check</button>
+    <button onclick="google.script.run.openAnalytics()">📊 Open StudentData</button>
+  `;
+}
+
+function openAnalytics() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(SHEET_DATA);
+  if (sh) ss.setActiveSheet(sh);
+  else SpreadsheetApp.getUi().alert('StudentData sheet not found.');
+}
+
+//////////////////////////
+// SECTION 5: CHAPTER 1–2 LAYOUTS, RUN, CHECK
+//////////////////////////
+
+// ---------- CHAPTER 1 — LAYOUT ----------
+
+const CH1_MCQ_CELLS = ['B25', 'B29', 'B33', 'B37', 'B41', 'B45'];
+const CH1_CORRECT   = ['B', 'A', 'A', 'B', 'B', 'D'];
+
+function buildChapter1Layout_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(SHEET_CH1);
+  if (!sh) return;
+  styleChapterSheet_(sh);
+
+  sh.getRange('A1').setValue('Chapter 1 — Startup Launch (CandleCart.com)')
+    .setFontSize(16).setFontWeight('bold').setFontColor(COLOR_PRIMARY);
+  sh.getRange('A2').setValue(
+    'You are launching CandleCart.com, your online candle store. ' +
+    'In this chapter you choose a launch plan and think through basic economic ideas behind it ' +
+    '(budget constraint, opportunity cost, incentives, marginal cost, and option value).'
+  ).setWrap(true);
+  sh.getRange('A4').setValue('Player name:');
+  sh.getRange('B5').setValue('').setNote('Your name (used in emails and your Golden Ticket).');
+
+  // Launch options
+  sh.getRange('A7').setValue('Launch options for CandleCart.com (you choose one in B12)').setFontWeight('bold');
+  sh.getRange('A8').setValue('Option A: Big social media ad push, fancy homepage design, less cash left over for later months.').setWrap(true);
+  sh.getRange('A9').setValue('Option B: Smaller ad spend, simple but clean site, more cash saved for later.').setWrap(true);
+  sh.getRange('A10').setValue('Option C: Middle path — medium ads, medium design budget, medium cash saved.').setWrap(true);
+
+  sh.getRange('A12').setValue('Your launch choice (A/B/C):');
+  const launchCell = sh.getRange('B12');
+  setABCValidation_(launchCell);
+
+  // Month 2 starting point
+  sh.getRange('A15').setValue('How your launch choice sets up Month 2 on CandleCart.com (read-only)').setFontWeight('bold');
+  sh.getRange('A16').setValue('Starting cash for Month 2 (after launch spending):');
+  sh.getRange('A17').setValue('Online orders ready to ship at start of Month 2 (inventory):');
+  sh.getRange('A18').setValue('Base customer demand for Month 2 (how many people want to order):');
+  sh.getRange('A19').setValue('Restock cost per candle (marginal cost):');
+  sh.getRange('A20').setValue('Price you charge per candle in Month 2:');
+
+  sh.getRange('B16').setFormula('=IF($B$12="A",100,IF($B$12="B",200,150))'); // start cash
+  sh.getRange('B17').setFormula('=IF($B$12="A",35,IF($B$12="B",20,25))');   // start inventory
+  sh.getRange('B18').setFormula('=IF($B$12="A",40,IF($B$12="B",28,32))');   // base demand
+  sh.getRange('B19').setFormula('=IF($B$12="A",9,IF($B$12="B",8,10))');     // marginal cost
+  sh.getRange('B20').setFormula('=IF($B$12="A",12,IF($B$12="B",12,14))');   // price
+  sh.getRange('A15:B20').setBackground('#eef2ff');
+
+  // MCQs — Q1–Q6
+  sh.getRange('A23').setValue('Check your Chapter 1 understanding (no calculator needed)').setFontWeight('bold');
+
+  // Q1
+  addMCQ_ABCD_(
+    sh,
+    24,
+    'Q1. Three launch plans for CandleCart.com cost different amounts. ' +
+    'Plan A spends a lot now on ads and design, Plan B saves more cash, Plan C is in the middle. ' +
+    'Which type of plan is best if you want to respect your budget limit and keep flexibility (option value) for later?',
+    [
+      'Spend the most now on ads and design so you look “big time” immediately',
+      'Spend enough to launch but keep a big chunk of cash saved for later months',
+      'Pick whatever plan has the longest description',
+      'Ignore your budget completely because it is just a school project'
+    ],
+    'B25'
+  );
+
+  // Q2
+  addMCQ_ABCD_(
+    sh,
+    30,
+    'Q2. You are thinking about spending an extra $100 on launch ads for CandleCart.com. ' +
+    'If you do, you have $100 less in savings for emergencies or later months. ' +
+    'What is the opportunity cost of spending that extra $100 on ads?',
+    [
+      'The next best thing you could have done with that $100, like keeping it as safety money',
+      'The total amount you spend on everything for the whole year',
+      'The number of people who see your ad',
+      'The feeling of looking “professional” online'
+    ],
+    'B29'
+  );
+
+  // Q3
+  addMCQ_ABCD_(
+    sh,
+    36,
+    'Q3. Your first 50 candles for CandleCart.com cost $400 total. ' +
+    'Your supplier says every candle after that costs $7 each. ' +
+    'What is the marginal cost of the 51st candle?',
+    [
+      '$7',
+      '$400',
+      '$407',
+      'The average cost of all 51 candles combined'
+    ],
+    'B33'
+  );
+
+  // Q4
+  addMCQ_ABCD_(
+    sh,
+    42,
+    'Q4. Your friend helps run CandleCart.com. Plan X pays them a flat $50 no matter how many orders the site gets. ' +
+    'Plan Y pays $20 plus a bonus for every 10 candles sold. Compared with Plan X, what incentive does Plan Y create?',
+    [
+      'No new incentive; both plans are the same',
+      'A stronger reason to increase orders because more sales increase their pay',
+      'A reason to log off early because pay is guaranteed',
+      'A reason to hide orders so the site looks less successful'
+    ],
+    'B37'
+  );
+
+  // Q5
+  addMCQ_ABCD_(
+    sh,
+    48,
+    'Q5. Two launch plans for CandleCart.com earn the same expected profit this month. ' +
+    'Plan 1 leaves almost no cash. Plan 2 leaves a strong cash cushion in your account. ' +
+    'In terms of option value, why might Plan 2 be better?',
+    [
+      'Because having less cash makes decisions easier',
+      'Because extra cash gives you more choices if the online market changes later',
+      'Because option value only matters for giant companies, not student projects',
+      'Because customers can see your bank account on the website'
+    ],
+    'B41'
+  );
+
+  // Q6
+  addMCQ_ABCD_(
+    sh,
+    54,
+    'Q6. Which of the following is NOT a good example of opportunity cost when deciding how to launch CandleCart.com?',
+    [
+      'Choosing a smaller ad campaign so you can afford more inventory',
+      'Using your savings on candles instead of keeping it for emergencies',
+      'Spending launch weekend working on product photos instead of going on a trip',
+      'Adding both a huge ad budget and huge inventory even though your money is limited'
+    ],
+    'B45'
+  );
+}
+
+function getCh1Explanation_(q, isCorrect) {
+  switch (q) {
+    case 1:
+      return isCorrect
+        ? 'Correct — Plan B respects your budget constraint and keeps cash, which gives you more option value for future moves.'
+        : 'When money is limited, the plan that leaves you with the most usable cash later usually gives you the most flexibility.';
+    case 2:
+      return isCorrect
+        ? 'Nice — the opportunity cost of spending $100 on ads is what else you could have done with that $100, like keeping it for emergencies.'
+        : 'Opportunity cost is “the next best thing you give up.” Think about what other use for that $100 you are sacrificing.';
+    case 3:
+      return isCorrect
+        ? 'Exactly — marginal cost is the extra cost of one more unit. Here, each extra candle after 50 costs $7.'
+        : 'Marginal cost is NOT the whole bill. It is just the extra cost of adding one more candle to what you already planned.';
+    case 4:
+      return isCorrect
+        ? 'Right — paying a bonus per 10 candles sold gives a clear incentive to drive more orders to CandleCart.com.'
+        : 'Incentives are about what pushes behavior. A bonus that grows when sales grow makes people want to sell more.';
+    case 5:
+      return isCorrect
+        ? 'Correct — extra cash acts like an “options” ticket, letting you pivot if the online market changes.'
+        : 'Option value is about having choices later. Plans that leave you broke give you fewer options.';
+    case 6:
+      return isCorrect
+        ? 'Yes — in D you pretend money is not limited, so there is no real tradeoff. That is NOT how opportunity cost works.'
+        : 'Opportunity cost only makes sense when you have to choose because resources are limited. If you act like money is infinite, you are ignoring opportunity cost.';
+    default:
+      return '';
+  }
+}
+
+function checkChapter1() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ui = SpreadsheetApp.getUi();
+  const sh = ss.getSheetByName(SHEET_CH1);
+
+  const { email, name } = getStudentInfo_();
+  const row = getOrCreateStudentRow_(email, name);
+  incrementAttempts_(row, 'Ch1_Attempts');
+
+  const launchChoice = sh.getRange('B12').getDisplayValue().trim().toUpperCase();
+  if (!launchChoice) {
+    ui.alert('Choose a launch plan in B12 (A, B, or C) before checking Chapter 1.');
+    return;
+  }
+
+  const answers = CH1_MCQ_CELLS.map(c => sh.getRange(c).getDisplayValue().trim().toUpperCase());
+  const missing = [];
+  answers.forEach((ans, i) => { if (!ans) missing.push(`Q${i + 1} (${CH1_MCQ_CELLS[i]})`); });
+  if (missing.length) {
+    ui.alert('You still have blank questions in Chapter 1:\n\n' + missing.join('\n'));
+    return;
+  }
+
+  let score = 0;
+  const feedback = [];
+  for (let i = 0; i < CH1_CORRECT.length; i++) {
+    const isCorrect = answers[i] === CH1_CORRECT[i];
+    if (isCorrect) score++;
+    feedback.push({
+      number: i + 1,
+      student: answers[i],
+      correct: isCorrect,
+      expl: getCh1Explanation_(i + 1, isCorrect)
+    });
+  }
+
+  const passed = score >= 5; 
+  const endCash = Number(sh.getRange('B16').getValue()) || 0;
+
+  setStudentValue_(row, 'Ch1_Launch', launchChoice);
+  setStudentValue_(row, 'Ch1_EndCash', endCash);
+  setStudentValue_(row, 'Ch1_Score', score);
+  setStudentValue_(row, 'Ch1_Passed', passed);
+  setStudentValue_(row, 'Ch1_CheckedAt', timestamp_());
+  touchStudent_(row);
+
+  // Unlock Chapter 2 visually
+  if (passed) {
+    const ch2 = ss.getSheetByName(SHEET_CH2);
+    if (ch2) {
+      ch2.getRange('A1')
+        .setValue('🔓 Chapter 2 — unlocked! Time for real customers on CandleCart.com.')
+        .setFontWeight('bold').setFontSize(16).setFontColor(COLOR_PRIMARY);
+    }
+  }
+
+  const statusBadge = passed
+    ? `<span style="padding:4px 10px;border-radius:999px;background:${COLOR_CORRECT};color:white;font-size:12px;font-weight:600;">PASSED</span>`
+    : `<span style="padding:4px 10px;border-radius:999px;background:${COLOR_INCORRECT};color:white;font-size:12px;font-weight:600;">REVIEW</span>`;
+
+  const rowsHtml = feedback.map(r => `
+    <tr>
+      <td style="padding:6px 10px;">Q${r.number}</td>
+      <td style="padding:6px 10px;">${r.student}</td>
+      <td style="padding:6px 10px;font-weight:bold;color:${r.correct ? COLOR_CORRECT : COLOR_INCORRECT};">
+        ${r.correct ? 'Correct' : 'Needs another look'}
+      </td>
+      <td style="padding:6px 10px;font-size:12px;color:#374151;">${r.expl}</td>
+    </tr>`).join('');
+
+  const inner = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <div>
+        <div style="font-size:12px;letter-spacing:.18em;color:#6b7280;text-transform:uppercase;">BOW SPORTS CAPITAL</div>
+        <h2 style="margin:4px 0 0 0;font-size:20px;color:#111827;">Chapter 1 — Startup Launch (CandleCart.com)</h2>
+        <p style="margin:2px 0 0 0;font-size:13px;color:#6b7280;">You set up your online candle store and faced your first tradeoffs.</p>
+      </div>
+      <div>${statusBadge}</div>
+    </div>
+    <p>Hi <b>${clean_(name)}</b>,</p>
+    <p>You chose <b>Launch Option ${launchChoice}</b> for CandleCart.com.</p>
+    <p>Your Chapter 1 score is <b>${score}/6</b>. ${
+      passed
+        ? 'Nice work — you unlocked Month 2.'
+        : 'You are close. Read the feedback like a coach going over game film and try again.'
+    }</p>
+    <p style="font-size:12px;color:#4b5563;margin-top:10px;">
+      Concepts in this chapter: <b>budget constraint</b>, <b>opportunity cost</b>, <b>incentives</b>, <b>marginal cost</b>, <b>option value</b>.
+    </p>
+    <h3 style="margin-top:18px;font-size:14px;">Question Feedback</h3>
+    <table style="border-collapse:collapse;width:100%;border:1px solid #e5e7eb;font-size:13px;">
+      <tr style="background:${COLOR_LIGHTGRAY};">
+        <th style="text-align:left;padding:6px 10px;">Question</th>
+        <th style="text-align:left;padding:6px 10px;">Your Choice</th>
+        <th style="text-align:left;padding:6px 10px;">Result</th>
+        <th style="text-align:left;padding:6px 10px;">Why this matters</th>
+      </tr>
+      ${rowsHtml}
+    </table>
+    <p style="margin-top:10px;font-size:11px;color:#9ca3af;">Checked at: ${timestamp_()}</p>
+  `;
+
+  sendStyledEmail_(email, 'BOW Simulator — Chapter 1 Results', inner);
+  ui.alert(
+    passed
+      ? '✅ You passed Chapter 1! Check your email for feedback. Chapter 2 is now unlocked.'
+      : '❌ You have not passed Chapter 1 yet. Check your email for feedback and adjust your answers.'
+  );
+}
+
+// ---------- CHAPTER 2 — LAYOUT, RUN, CHECK ----------
+
+const CH2_MCQ_CELLS = ['B37', 'B41', 'B45', 'B49', 'B53', 'B57'];
+const CH2_CORRECT    = ['B', 'B', 'D', 'B', 'B', 'B'];
+
+function buildChapter2Layout_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(SHEET_CH2);
+  if (!sh) return;
+  styleChapterSheet_(sh);
+
+  sh.getRange('A1').setValue('Chapter 2 — Month 2: Inventory vs Demand (Online Orders)')
+    .setFontSize(16).setFontWeight('bold').setFontColor(COLOR_PRIMARY);
+  sh.getRange('A2').setValue(
+    'Month 2: your CandleCart.com launch plan meets real customers. ' +
+    'You choose a strategy and restock before a random online event hits (influencer, bug, etc.).'
+  ).setWrap(true);
+
+  // Recap from Ch1
+  sh.getRange('A4').setValue('Quick recap from launch').setFontWeight('bold');
+  sh.getRange('A5').setValue('Launch option you picked (from Ch1):');
+  sh.getRange('B5').setFormula("='" + SHEET_CH1 + "'!B12");
+
+  sh.getRange('A6').setValue('Starting cash for Month 2:');
+  sh.getRange('B6').setFormula("='" + SHEET_CH1 + "'!B16");
+  sh.getRange('A7').setValue('Candles in warehouse (inventory) at start:');
+  sh.getRange('B7').setFormula("='" + SHEET_CH1 + "'!B17");
+  sh.getRange('A8').setValue('Base customer demand (people trying to order online):');
+  sh.getRange('B8').setFormula("='" + SHEET_CH1 + "'!B18");
+  sh.getRange('A9').setValue('Restock cost per candle:');
+  sh.getRange('B9').setFormula("='" + SHEET_CH1 + "'!B19");
+  sh.getRange('A10').setValue('Price per candle:');
+  sh.getRange('B10').setFormula("='" + SHEET_CH1 + "'!B20");
+  sh.getRange('A4:B10').setBackground('#eef2ff');
+
+  // Strategy & restock
+  sh.getRange('A13').setValue('Step 1 — Choose your Month 2 web strategy').setFontWeight('bold');
+  sh.getRange('A14').setValue('A = push online ads hard, B = balanced, C = play it safe and spend less.').setWrap(true);
+  sh.getRange('A15').setValue('Strategy (A/B/C):');
+  const strat = sh.getRange('B15'); setABCValidation_(strat);
+
+  sh.getRange('A17').setValue('Step 2 — Decide how many new candles to order before you know the random event').setFontWeight('bold').setWrap(true);
+  sh.getRange('A18').setValue('New candles to restock (0–200):');
+  const restock = sh.getRange('B18');
+  restock.setDataValidation(
+    SpreadsheetApp.newDataValidation().requireNumberBetween(0, 200).setAllowInvalid(false).build()
+  );
+
+  // Random event + results
+  sh.getRange('A21').setValue('Random event and results (filled in when you run Month 2)').setFontWeight('bold');
+  sh.getRange('A22').setValue('Random event this month (online):');
+  sh.getRange('B22').setValue('').setBackground('#fefce8');
+
+  sh.getRange('D22').setValue('Month 2 results').setFontWeight('bold');
+  sh.getRange('D23').setValue('Final online customer demand:');
+  sh.getRange('D24').setValue('Total candles available to ship:');
+  sh.getRange('D25').setValue('Candles actually sold (orders):');
+  sh.getRange('D26').setValue('Money spent on restocking:');
+  sh.getRange('D27').setValue('Ad spending this month:');
+  sh.getRange('D28').setValue('Revenue (online sales):');
+  sh.getRange('D29').setValue('Money left after this month:');
+  sh.getRange('D30').setValue('Did you run out of money (bankrupt)?');
+  sh.getRange('D31').setValue('Did you meet all demand (no “sold out”)?');
+  sh.getRange('D22:E31').setBackground('#ecfdf3');
+
+  // MCQs
+  sh.getRange('A35').setValue('Check your Month 2 understanding').setFontWeight('bold');
+
+  // Q1
+  addMCQ_ABCD_(
+    sh,
+    36,
+    'Q1. You planned for 40 customers, but a random event gives you 60 customers visiting CandleCart.com. ' +
+    'You only have 35 candles in the warehouse. What is the main thing limiting your sales this month?',
+    [
+      'Customer demand',
+      'Your inventory of candles',
+      'The tax rate',
+      'Your logo design'
+    ],
+    'B37'
+  );
+
+  // Q2
+  addMCQ_ABCD_(
+    sh,
+    40,
+    'Q2. You choose a small restock amount and then run out of candles. ' +
+    'What is the main cost of understocking for your online store?',
+    [
+      'You wasted money on storage space',
+      'You missed sales from customers you could have served',
+      'Your supplier loses money instead of you',
+      'Candles become illegal to sell online'
+    ],
+    'B41'
+  );
+
+  // Q3
+  addMCQ_ABCD_(
+    sh,
+    44,
+    'Q3. Your supplier charges $8 for the first 20 candles and $6 for each candle after that. ' +
+    'What happens to your marginal cost once you order the 21st candle?',
+    [
+      'It stays $8',
+      'It becomes the average of all 21 candles',
+      'It jumps to $10',
+      'It drops to $6 for each candle after 20'
+    ],
+    'B45'
+  );
+
+  // Q4
+  addMCQ_ABCD_(
+    sh,
+    48,
+    'Q4. You finish Month 2 with lots of unsold candles sitting in the warehouse and very little cash. ' +
+    'What describes your situation best?',
+    [
+      'You turned cash into flexible options',
+      'Too much of your money is stuck in inventory instead of cash',
+      'You perfectly balanced risk',
+      'You have no budget limit anymore'
+    ],
+    'B49'
+  );
+
+  // Q5
+  addMCQ_ABCD_(
+    sh,
+    52,
+    'Q5. Several customers see “Sold out” messages on CandleCart.com and leave. Next month some of them don’t come back. ' +
+    'What changed for those customers?',
+    [
+      'Their budget constraint vanished',
+      'Their incentive to visit your store got weaker',
+      'Their marginal cost went up',
+      'Their option value increased'
+    ],
+    'B53'
+  );
+
+  // Q6
+  addMCQ_ABCD_(
+    sh,
+    56,
+    'Q6. Student A always orders huge restocks and ends with many leftovers. Student B orders carefully and rarely gets stuck with big leftovers. ' +
+    'Which statement is MOST accurate?',
+    [
+      'Student A always wins because more inventory is always better',
+      'Student B is thinking about the opportunity cost of tying up cash in inventory',
+      'Student A is correctly ignoring the budget constraint',
+      'Student B never faces any risk'
+    ],
+    'B57'
+  );
+}
+
+function getCh2Explanation_(q, isCorrect) {
+  switch (q) {
+    case 1:
+      return isCorrect
+        ? 'Correct — when you have more customers than candles, inventory is the thing holding you back.'
+        : 'If people want to buy but you do not have enough product, inventory is the binding constraint, not demand.';
+    case 2:
+      return isCorrect
+        ? 'Right — understocking means losing sales from customers who would have bought.'
+        : 'The main cost of understocking is not storage. It is the lost revenue from customers you could have served.';
+    case 3:
+      return isCorrect
+        ? 'Exactly — once you pass 20, the marginal cost of each additional candle drops to $6.'
+        : 'Bulk discounts change the cost of the next unit (marginal cost), not the whole cost in a simple way.';
+    case 4:
+      return isCorrect
+        ? 'Correct — your cash is trapped inside unsold candles instead of being free to use elsewhere.'
+        : 'When too much money is in inventory, you give up options you would have with flexible cash.';
+    case 5:
+      return isCorrect
+        ? 'Yes — after seeing “Sold out,” some customers have weaker incentives to come back next time.'
+        : 'Bad experiences like being turned away reduce customers’ reasons (incentives) to return.';
+    case 6:
+      return isCorrect
+        ? 'Nice — Student B is thinking about the opportunity cost of freezing money in inventory.'
+        : 'The key idea is that cash tied up in extra inventory cannot be used for other things (ads, safety, or new ideas).';
+    default:
+      return '';
+  }
+}
+
+function runMonth2() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(SHEET_CH2);
+  const ui = SpreadsheetApp.getUi();
+  if (!sh) {
+    ui.alert('Chapter 2 sheet not found.');
+    return;
+  }
+
+  const { email, name } = getStudentInfo_();
+  const row = getOrCreateStudentRow_(email, name);
+
+  const startCash = Number(sh.getRange('B6').getValue()) || 0;
+  const startInv  = Number(sh.getRange('B7').getValue()) || 0;
+  const baseDem   = Number(sh.getRange('B8').getValue()) || 0;
+  const costPer   = Number(sh.getRange('B9').getValue()) || 0;
+  const price     = Number(sh.getRange('B10').getValue()) || 0;
+
+  const strat = sh.getRange('B15').getDisplayValue().trim().toUpperCase();
+  const restockQty = Number(sh.getRange('B18').getValue());
+
+  if (!strat) {
+    ui.alert('Choose a strategy in B15 (A/B/C) before running Month 2.');
+    return;
+  }
+  if (isNaN(restockQty)) {
+    ui.alert('Enter a number of candles to restock in B18 before running Month 2.');
+    return;
+  }
+
+  // Strategy impact
+  let demandMultiplier = 1;
+  let adCost = 0;
+  if (strat === 'A') {
+    demandMultiplier = 1.25;
+    adCost = 40;
+  } else if (strat === 'B') {
+    demandMultiplier = 1.0;
+    adCost = 20;
+  } else if (strat === 'C') {
+    demandMultiplier = 0.85;
+    adCost = 0;
+  }
+
+  // Random event
+  const event = getMonth2Event_();
+  const eventDemandMult = event.demandMultiplier || 1;
+  const eventInvMult    = event.inventoryMultiplier || 1;
+
+  // Restock cost with bulk discount (after 20 units, cheaper)
+  let restockCost = 0;
+  if (restockQty <= 20) {
+    restockCost = restockQty * costPer;
+  } else {
+    restockCost = 20 * costPer + (restockQty - 20) * costPer * 0.75;
+  }
+
+  const effectiveRestock = Math.round(restockQty * eventInvMult);
+  const totalInventory = startInv + effectiveRestock;
+
+  const finalDemand = Math.round(baseDem * demandMultiplier * eventDemandMult);
+  const unitsSold   = Math.min(finalDemand, totalInventory);
+  const revenue     = unitsSold * price;
+
+  const endCash     = startCash - restockCost - adCost + revenue;
+  const bankrupt    = endCash < 0;
+  const metDemand   = unitsSold >= finalDemand;
+
+  // Write to sheet
+  sh.getRange('B22').setValue(event.name + ': ' + event.description);
+  sh.getRange('E23').setValue(finalDemand);
+  sh.getRange('E24').setValue(totalInventory);
+  sh.getRange('E25').setValue(unitsSold);
+  sh.getRange('E26').setValue(restockCost);
+  sh.getRange('E27').setValue(adCost);
+  sh.getRange('E28').setValue(revenue);
+  sh.getRange('E29').setValue(endCash);
+  sh.getRange('E30').setValue(bankrupt ? 'YES' : 'NO');
+  sh.getRange('E31').setValue(metDemand ? 'YES' : 'NO');
+
+  // Write to StudentData
+  setStudentValue_(row, 'Ch2_Strategy', strat);
+  setStudentValue_(row, 'Ch2_Restock', restockQty);
+  setStudentValue_(row, 'Ch2_Event', event.name);
+  setStudentValue_(row, 'Ch2_EndCash', endCash);
+  setStudentValue_(row, 'Ch2_UnitsSold', unitsSold);
+  setStudentValue_(row, 'Ch2_Bankrupt', bankrupt ? 'YES' : 'NO');
+  touchStudent_(row);
+
+  // Email about random event and month results
+  const inner = `
+    <div style="margin-bottom:12px;">
+      <div style="font-size:12px;letter-spacing:.18em;color:#6b7280;text-transform:uppercase;">BOW SPORTS CAPITAL</div>
+      <h2 style="margin:4px 0 0 0;font-size:20px;color:#111827;">Month 2 — Simulation Results (CandleCart.com)</h2>
+      <p style="margin:2px 0;font-size:13px;color:#6b7280;">Your online store met reality and a random web event.</p>
+    </div>
+    <p>Hi <b>${clean_(name)}</b>,</p>
+    <p>You chose <b>Strategy ${strat}</b> and restocked <b>${restockQty}</b> new candles.</p>
+    <p>This month&apos;s random event: <b>${event.name}</b> — ${event.description}</p>
+    <table style="border-collapse:collapse;width:100%;border:1px solid #e5e7eb;margin-top:12px;font-size:13px;">
+      <tr style="background:${COLOR_LIGHTGRAY};">
+        <th style="text-align:left;padding:6px 10px;">Metric</th>
+        <th style="text-align:left;padding:6px 10px;">Value</th>
+      </tr>
+      <tr><td style="padding:6px 10px;">Final online demand</td><td style="padding:6px 10px;">${finalDemand}</td></tr>
+      <tr><td style="padding:6px 10px;">Total candles available</td><td style="padding:6px 10px;">${totalInventory}</td></tr>
+      <tr><td style="padding:6px 10px;">Candles sold (orders)</td><td style="padding:6px 10px;">${unitsSold}</td></tr>
+      <tr><td style="padding:6px 10px;">Restock cost</td><td style="padding:6px 10px;">$${restockCost.toFixed(2)}</td></tr>
+      <tr><td style="padding:6px 10px;">Ad spending</td><td style="padding:6px 10px;">$${adCost.toFixed(2)}</td></tr>
+      <tr><td style="padding:6px 10px;">Revenue</td><td style="padding:6px 10px;">$${revenue.toFixed(2)}</td></tr>
+      <tr><td style="padding:6px 10px;">Money left after Month 2</td><td style="padding:6px 10px;">$${endCash.toFixed(2)}</td></tr>
+      <tr><td style="padding:6px 10px;">Bankrupt?</td><td style="padding:6px 10px;">${bankrupt ? 'YES' : 'NO'}</td></tr>
+    </table>
+    <p style="font-size:12px;color:#4b5563;margin-top:10px;">
+      This email is about the <b>simulation</b>. To check your multiple-choice understanding, use the “Check Chapter 2” option in the sheet menu or sidebar.
+    </p>
+  `;
+  sendStyledEmail_(email, 'BOW Simulator — Month 2 Simulation', inner);
+
+  ui.alert(bankrupt
+    ? '⚠️ Month 2 simulation complete — but you ran out of money. You will need to adjust and try again before passing Chapter 2.'
+    : '✅ Month 2 simulation complete! Now answer the questions and use "Check Chapter 2" when ready.');
+}
+
+function checkChapter2() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ui = SpreadsheetApp.getUi();
+  const sh = ss.getSheetByName(SHEET_CH2);
+  if (!sh) {
+    ui.alert('Chapter 2 sheet not found.');
+    return;
+  }
+
+  const { email, name } = getStudentInfo_();
+  const row = getOrCreateStudentRow_(email, name);
+  incrementAttempts_(row, 'Ch2_Attempts');
+
+  const strat = sh.getRange('B15').getDisplayValue().trim().toUpperCase();
+  const restockQty = sh.getRange('B18').getDisplayValue().trim();
+
+  if (!strat || restockQty === '') {
+    ui.alert('Before checking Chapter 2, choose a strategy in B15 and a restock amount in B18, then run Month 2.');
+    return;
+  }
+
+  // Make sure simulation has been run
+  const simDemand = sh.getRange('E23').getDisplayValue().trim();
+  if (!simDemand) {
+    ui.alert('Run Month 2 first (from the BOW Simulator menu or sidebar) before checking Chapter 2.');
+    return;
+  }
+
+  const bankruptFlag = sh.getRange('E29').getDisplayValue().trim().toUpperCase();
+  if (bankruptFlag === 'YES') {
+    setStudentValue_(row, 'Ch2_Score', 0);
+    setStudentValue_(row, 'Ch2_Passed', false);
+    setStudentValue_(row, 'Ch2_CheckedAt', timestamp_());
+    touchStudent_(row);
+    ui.alert('❌ You ran out of money in Month 2. Adjust your choices, run the month again, and then retry the questions.');
+    return;
+  }
+
+  const answers = CH2_MCQ_CELLS.map(c => sh.getRange(c).getDisplayValue().trim().toUpperCase());
+  const missing = [];
+  answers.forEach((ans, i) => { if (!ans) missing.push(`Q${i + 1} (${CH2_MCQ_CELLS[i]})`); });
+  if (missing.length) {
+    ui.alert('You still have blank questions in Chapter 2:\n\n' + missing.join('\n'));
+    return;
+  }
+
+  let score = 0;
+  const feedback = [];
+  for (let i = 0; i < CH2_CORRECT.length; i++) {
+    const isCorrect = answers[i] === CH2_CORRECT[i];
+    if (isCorrect) score++;
+    feedback.push({
+      number: i + 1,
+      student: answers[i],
+      correct: isCorrect,
+      expl: getCh2Explanation_(i + 1, isCorrect)
+    });
+  }
+
+  const passed = score >= 5; // 80% of 6
+
+  setStudentValue_(row, 'Ch2_Score', score);
+  setStudentValue_(row, 'Ch2_Passed', passed);
+  setStudentValue_(row, 'Ch2_CheckedAt', timestamp_());
+  touchStudent_(row);
+
+  // Unlock Chapter 3
+  if (passed) {
+    const ch3 = ss.getSheetByName(SHEET_CH3);
+    if (ch3) {
+      ch3.getRange('A1')
+        .setValue('🔓 Chapter 3 — unlocked! Time to restock with more risk.')
+        .setFontWeight('bold').setFontSize(16).setFontColor(COLOR_PRIMARY);
+    }
+  }
+
+  const endCash = Number(sh.getRange('E29').getValue()) || 0;
+  const unitsSold = Number(sh.getRange('E25').getValue()) || 0;
+  const eventName = sh.getRange('B22').getDisplayValue().trim();
+
+  const statusBadge = passed
+    ? `<span style="padding:4px 10px;border-radius:999px;background:${COLOR_CORRECT};color:white;font-size:12px;font-weight:600;">PASSED</span>`
+    : `<span style="padding:4px 10px;border-radius:999px;background:${COLOR_INCORRECT};color:white;font-size:12px;font-weight:600;">REVIEW</span>`;
+
+  const rowsHtml = feedback.map(r => `
+    <tr>
+      <td style="padding:6px 10px;">Q${r.number}</td>
+      <td style="padding:6px 10px;">${r.student}</td>
+      <td style="padding:6px 10px;font-weight:bold;color:${r.correct ? COLOR_CORRECT : COLOR_INCORRECT};">
+        ${r.correct ? 'Correct' : 'Needs another look'}
+      </td>
+      <td style="padding:6px 10px;font-size:12px;color:#374151;">${r.expl}</td>
+    </tr>`).join('');
+
+  const inner = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <div>
+        <div style="font-size:12px;letter-spacing:.18em;color:#6b7280;text-transform:uppercase;">BOW SPORTS CAPITAL</div>
+        <h2 style="margin:4px 0 0 0;font-size:20px;color:#111827;">Chapter 2 — Month 2 Reality Hits</h2>
+        <p style="margin:2px 0 0 0;font-size:13px;color:#6b7280;">Inventory, demand, and your first shock from randomness.</p>
+      </div>
+      <div>${statusBadge}</div>
+    </div>
+    <p>Hi <b>${clean_(name)}</b>,</p>
+    <p>This month you chose <b>Strategy ${strat}</b> and restocked <b>${restockQty}</b> candles.</p>
+    <p>The random event was: <b>${clean_(eventName)}</b>. You sold <b>${unitsSold}</b> candles and ended Month 2 with <b>$${endCash.toFixed(2)}</b>.</p>
+    <p>Your Chapter 2 score is <b>${score}/6</b>.</p>
+    <p style="font-size:12px;color:#4b5563;margin-top:10px;">
+      Concepts in this chapter: <b>binding constraints</b>, <b>inventory vs demand</b>, <b>marginal cost with bulk discounts</b>, <b>opportunity cost</b>, <b>incentives</b>.
+    </p>
+    <h3 style="margin-top:18px;font-size:14px;">Question Feedback</h3>
+    <table style="border-collapse:collapse;width:100%;border:1px solid #e5e7eb;font-size:13px;">
+      <tr style="background:${COLOR_LIGHTGRAY};">
+        <th style="text-align:left;padding:6px 10px;">Question</th>
+        <th style="text-align:left;padding:6px 10px;">Your Choice</th>
+        <th style="text-align:left;padding:6px 10px;">Result</th>
+        <th style="text-align:left;padding:6px 10px;">Why this matters</th>
+      </tr>
+      ${rowsHtml}
+    </table>
+    <p style="margin-top:10px;font-size:11px;color:#9ca3af;">Checked at: ${timestamp_()}</p>
+  `;
+  sendStyledEmail_(email, 'BOW Simulator — Chapter 2 Results', inner);
+
+  ui.alert(
+    passed
+      ? '✅ You passed Chapter 2! Check your email for feedback. Chapter 3 is now unlocked.'
+      : '❌ You have not passed Chapter 2 yet. Check your email for feedback and try again.'
+  );
+}
+
+//////////////////////////
+// SECTION 6: CHAPTERS 3–5 + FINAL COMPLETION + GLOBAL SETUP
+//////////////////////////
+
+// ---------- CHAPTER 3 — LAYOUT, RUN, CHECK ----------
+
+const CH3_MCQ_CELLS = ["B32", "B36", "B40", "B44", "B48", "B52"];
+const CH3_CORRECT = ["B", "B", "A", "C", "B", "C"];
+
+function buildChapter3Layout_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(SHEET_CH3);
+  if (!sh) return;
+  styleChapterSheet_(sh);
+
+  sh.getRange("A1")
+    .setValue("Chapter 3 — Restock and Risk (CandleCart.com)")
+    .setFontWeight("bold")
+    .setFontSize(16)
+    .setFontColor(COLOR_PRIMARY);
+
+  sh.getRange("A2").setValue(
+    "Month 3: You face new restock decisions and unexpected business costs. " +
+    "Random events may increase platform fees or boost credibility (reviews)."
+  ).setWrap(true);
+
+  // Recap Section
+  sh.getRange("A4").setValue("Recap from Month 2").setFontWeight("bold");
+  sh.getRange("A5").setValue("Starting cash for Month 3:");
+  sh.getRange("B5").setFormula(`='${SHEET_CH2}'!E29`);
+  sh.getRange("A6").setValue("Candles left after Month 2:");
+  sh.getRange("B6").setFormula(`='${SHEET_CH2}'!E24 - '${SHEET_CH2}'!E25`);
+  sh.getRange("A7").setValue("Typical Month 3 demand before strategies:");
+  sh.getRange("B7").setValue(35);
+
+  // Strategy
+  sh.getRange("A10").setValue("Step 1 — Choose a Month 3 Strategy").setFontWeight("bold");
+  sh.getRange("A11").setValue("A = strong upgrade (higher fixed costs), B = balanced, C = low-cost cautious mode").setWrap(true);
+  sh.getRange("A12").setValue("Strategy (A/B/C):");
+  const strat = sh.getRange("B12");
+  setABCValidation_(strat);
+
+  // Restock
+  sh.getRange("A14").setValue("Step 2 — Restock Candles (bulk discounts apply)").setFontWeight("bold");
+  sh.getRange("A15").setValue("Restock amount (0–200):");
+  const restock = sh.getRange("B15");
+  restock.setDataValidation(
+    SpreadsheetApp.newDataValidation().requireNumberBetween(0, 200).setAllowInvalid(false).build()
+  );
+
+  // Results fields
+  sh.getRange("A18").setValue("Random event (filled after running Month 3)").setFontWeight("bold");
+  sh.getRange("A19").setValue("Event description:");
+  sh.getRange("B19").setBackground("#fefce8");
+
+  sh.getRange("D18").setValue("Month 3 results").setFontWeight("bold");
+  const rows = [
+    "Final customer demand:",
+    "Total candles available:",
+    "Candles sold:",
+    "Restock cost:",
+    "Fixed cost this month:",
+    "Revenue:",
+    "Money left after Month 3:",
+    "Bankrupt?",
+  ];
+  let r = 19;
+  rows.forEach((label) => {
+    sh.getRange(`D${r}`).setValue(label);
+    r++;
+  });
+  sh.getRange("D18:E27").setBackground("#ecfdf3");
+
+  // MCQs
+  sh.getRange("A30").setValue("Check your Month 3 understanding").setFontWeight("bold");
+
+  // Q1
+  addMCQ_ABCD_(
+    sh,
+    31,
+    "Q1. A platform fee increase is which type of cost for CandleCart.com?",
+    ["Marginal cost", "Fixed cost", "Opportunity cost", "Inventory cost"],
+    "B32"
+  );
+
+  // Q2
+  addMCQ_ABCD_(
+    sh,
+    35,
+    "Q2. Ordering more candles reduces your marginal cost after the bulk discount. " +
+    "Why might this still be risky?",
+    [
+      "Because lower marginal cost always hurts your cash",
+      "Because too much inventory ties up cash and reduces flexibility",
+      "Because customers dislike candles that were discounted",
+      "Because suppliers punish you for ordering more"
+    ],
+    "B36"
+  );
+
+  // Q3
+  addMCQ_ABCD_(
+    sh,
+    39,
+    "Q3. You face a demand boost due to many 5-star reviews. What economic concept explains why demand rises?",
+    [
+      "Incentives",
+      "Marginal cost",
+      "Budget constraint",
+      "Opportunity cost"
+    ],
+    "B40"
+  );
+
+  // Q4
+  addMCQ_ABCD_(
+    sh,
+    43,
+    "Q4. Suppose you overspend on a huge restock and have little cash left. " +
+    "What economic concept is now working against you?",
+    [
+      "High option value",
+      "Risk spreading",
+      "Reduced financial flexibility due to low remaining cash",
+      "Unlimited budget"
+    ],
+    "B44"
+  );
+
+  // Q5
+  addMCQ_ABCD_(
+    sh,
+    47,
+    "Q5. If fixed costs rise by $15 and your demand stays the same, what happens to profit?",
+    [
+      "It increases automatically",
+      "It decreases unless you raise revenue",
+      "It is unchanged",
+      "It becomes negative instantly"
+    ],
+    "B48"
+  );
+
+  // Q6
+  addMCQ_ABCD_(
+    sh,
+    51,
+    "Q6. Why do many online stores keep an emergency cash cushion?",
+    [
+      "To ignore customer behavior",
+      "To avoid paying suppliers",
+      "To handle random events without going bankrupt",
+      "Because having cash makes inventory useless"
+    ],
+    "B52"
+  );
+}
+
+function runMonth3() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(SHEET_CH3);
+  const ui = SpreadsheetApp.getUi();
+
+  const { email, name } = getStudentInfo_();
+  const row = getOrCreateStudentRow_(email, name);
+
+  const startCash = Number(sh.getRange("B5").getValue());
+  const startInv = Number(sh.getRange("B6").getValue());
+  const baseDemand = Number(sh.getRange("B7").getValue());
+
+  const strat = sh.getRange("B12").getDisplayValue().trim().toUpperCase();
+  const restock = Number(sh.getRange("B15").getValue());
+
+  if (!strat || isNaN(restock)) {
+    ui.alert("Choose strategy and restock before running Month 3.");
+    return;
+  }
+
+  // Strategy effects
+  let demandMult = 1;
+  let fixedCost = 0;
+  if (strat === "A") {
+    demandMult = 1.15;
+    fixedCost = 25;
+  } else if (strat === "B") {
+    demandMult = 1.0;
+    fixedCost = 12;
+  } else {
+    demandMult = 0.9;
+    fixedCost = 5;
+  }
+
+  // Event
+  const ev = getMonth3Event_();
+  const eventDemand = ev.demandMultiplier || 1;
+  const eventFee = ev.fixedCostDelta || 0;
+
+  // Bulk discount restock cost
+  let restockCost = restock <= 20
+    ? restock * 8
+    : (20 * 8) + ((restock - 20) * 6);
+
+  const finalDemand = Math.round(baseDemand * demandMult * eventDemand);
+  const totalInv = startInv + restock;
+  const sold = Math.min(finalDemand, totalInv);
+  const price = 12;  
+  const revenue = sold * price;
+
+  const endCash = startCash - restockCost - fixedCost - eventFee + revenue;
+  const bankrupt = endCash < 0;
+
+  // Write
+  sh.getRange("B19").setValue(ev.name + ": " + ev.description);
+  sh.getRange("E19").setValue(finalDemand);
+  sh.getRange("E20").setValue(totalInv);
+  sh.getRange("E21").setValue(sold);
+  sh.getRange("E22").setValue(restockCost);
+  sh.getRange("E23").setValue(fixedCost + eventFee);
+  sh.getRange("E24").setValue(revenue);
+  sh.getRange("E25").setValue(endCash);
+  sh.getRange("E26").setValue(bankrupt ? "YES" : "NO");
+
+  // StudentData
+  setStudentValue_(row, "Ch3_Strategy", strat);
+  setStudentValue_(row, "Ch3_Restock", restock);
+  setStudentValue_(row, "Ch3_Event", ev.name);
+  setStudentValue_(row, "Ch3_EndCash", endCash);
+  setStudentValue_(row, "Ch3_UnitsSold", sold);
+  setStudentValue_(row, "Ch3_Bankrupt", bankrupt ? "YES" : "NO");
+  touchStudent_(row);
+
+  ui.alert(
+    bankrupt
+      ? "⚠️ You went bankrupt in Month 3. Adjust restock or strategy and try again."
+      : "Month 3 simulation complete! Now answer MCQs and check when ready."
+  );
+}
+
+function getCh3Explanation_(q, good) {
+  switch (q) {
+    case 1:
+      return good ? "Correct — platform fee increases are fixed costs." :
+        "Fixed costs do not depend on how many candles you sell.";
+    case 2:
+      return good ? "Right — even with low marginal cost, big restocks trap cash." :
+        "The risk is tying up money in inventory instead of flexible cash.";
+    case 3:
+      return good ? "Yes — 5-star reviews increase incentives for customers to buy." :
+        "Reviews shift demand by changing customer incentives.";
+    case 4:
+      return good ? "Exactly — overspending kills financial flexibility." :
+        "Low cash reduces your ability to react to surprises.";
+    case 5:
+      return good ? "Correct — higher fixed cost hurts profit unless revenue offsets it." :
+        "Profit falls unless revenue grows more than costs.";
+    case 6:
+      return good ? "Correct — emergency cash helps survive randomness." :
+        "Random shocks can bankrupt stores without cushions.";
+    default:
+      return '';
+  }
+}
+
+function checkChapter3() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(SHEET_CH3);
+  const ui = SpreadsheetApp.getUi();
+
+  const { email, name } = getStudentInfo_();
+  const row = getOrCreateStudentRow_(email, name);
+  incrementAttempts_(row, "Ch3_Attempts");
+
+  const bankrupt = sh.getRange("E26").getDisplayValue().toUpperCase() === "YES";
+  if (bankrupt) {
+    setStudentValue_(row, "Ch3_Score", 0);
+    setStudentValue_(row, "Ch3_Passed", false);
+    setStudentValue_(row, 'Ch3_CheckedAt', timestamp_());
+    touchStudent_(row);
+    ui.alert("❌ You went bankrupt. Adjust and retry Month 3 before checking.");
+    return;
+  }
+
+  // Answers
+  const ans = CH3_MCQ_CELLS.map((c) =>
+    sh.getRange(c).getDisplayValue().trim().toUpperCase()
+  );
+  if (ans.some((a) => !a)) {
+    ui.alert("You left blank MCQs. Answer all six.");
+    return;
+  }
+
+  let score = 0;
+  const feedback = [];
+  for (let i = 0; i < 6; i++) {
+    const correct = ans[i] === CH3_CORRECT[i];
+    if (correct) score++;
+    feedback.push({
+      n: i + 1,
+      student: ans[i],
+      ok: correct,
+      exp: getCh3Explanation_(i + 1, correct),
+    });
+  }
+
+  const passed = score >= 5;
+  setStudentValue_(row, "Ch3_Score", score);
+  setStudentValue_(row, "Ch3_Passed", passed);
+  setStudentValue_(row, 'Ch3_CheckedAt', timestamp_());
+  touchStudent_(row);
+
+  // Unlock Ch4
+  if (passed) {
+    const ch4 = ss.getSheetByName(SHEET_CH4);
+    if (ch4)
+      ch4.getRange("A1")
+        .setValue("🔓 Chapter 4 — unlocked! Time to scale CandleCart.com.")
+        .setFontWeight("bold")
+        .setFontColor(COLOR_PRIMARY)
+        .setFontSize(16);
+  }
+
+  ui.alert(
+    passed
+      ? "✔️ You passed Chapter 3 — Chapter 4 unlocked!"
+      : "❌ Not passed. Check feedback email and fix mistakes."
+  );
+
+  // Email
+  const fbRows = feedback
+    .map(
+      (f) =>
+        `<tr><td>Q${f.n}</td><td>${f.student}</td><td>${f.ok ? "Correct" : "Incorrect"}</td><td>${f.exp}</td></tr>`
+    )
+    .join("");
+
+  const inner = `
+    <h2>Chapter 3 Results — CandleCart.com</h2>
+    <p>Your score: <b>${score}/6</b></p>
+    <table border="1" cellpadding="6" style="border-collapse:collapse;">
+      <tr><th>Q</th><th>Your Answer</th><th>Result</th><th>Explanation</th></tr>
+      ${fbRows}
+    </table>
+    <p style="margin-top:10px;font-size:11px;color:#9ca3af;">Checked at: ${timestamp_()}</p>
+  `;
+  sendStyledEmail_(email, "BOW Chapter 3 Results", inner);
+}
+
+// ---------- CHAPTER 4 — LAYOUT, RUN, CHECK ----------
+
+const CH4_MCQ_CELLS = ["B33", "B37", "B41", "B45", "B49", "B53"];
+const CH4_CORRECT = ["B", "A", "B", "B", "B", "C"];
+
+function buildChapter4Layout_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(SHEET_CH4);
+  if (!sh) return;
+  styleChapterSheet_(sh);
+
+  sh.getRange("A1")
+    .setValue("Chapter 4 — Scaling or Stabilizing (CandleCart.com)")
+    .setFontSize(16)
+    .setFontWeight("bold")
+    .setFontColor(COLOR_PRIMARY);
+
+  sh.getRange("A2").setValue(
+    "Month 4: You can scale with ads or stabilize with safe choices. Price and ads together shape demand."
+  ).setWrap(true);
+
+  // Recap
+  sh.getRange("A4").setValue("Recap from Month 3").setFontWeight("bold");
+  sh.getRange("A5").setValue("Cash entering Month 4:");
+  sh.getRange("B5").setFormula(`='${SHEET_CH3}'!E25`);
+  sh.getRange("A6").setValue("Inventory entering Month 4:");
+  sh.getRange("B6").setFormula(`='${SHEET_CH3}'!E20 - '${SHEET_CH3}'!E21`);
+  sh.getRange("A7").setValue("Baseline Month 4 demand:");
+  sh.getRange("B7").setValue(40);
+
+  // Strategy
+  sh.getRange("A10").setValue("Step 1 — Choose Strategy").setFontWeight("bold");
+  sh.getRange("A11").setValue("A = massive ad push, B = steady growth, C = safe low-ad approach").setWrap(true);
+  sh.getRange("A12").setValue("Strategy (A/B/C):");
+  const strat = sh.getRange("B12"); setABCValidation_(strat);
+
+  // Price
+  sh.getRange("A14").setValue("Step 2 — Set Candle Price (affects demand)").setFontWeight("bold");
+  sh.getRange("A15").setValue("Price ($8–$20):");
+  const p = sh.getRange("B15");
+  p.setDataValidation(
+    SpreadsheetApp.newDataValidation().requireNumberBetween(8, 20).setAllowInvalid(false).build()
+  );
+
+  // Ads
+  sh.getRange("A17").setValue("Step 3 — Choose Ad Spending").setFontWeight("bold");
+  sh.getRange("A18").setValue("Ad spending (0–60):");
+  const ad = sh.getRange("B18");
+  ad.setDataValidation(
+    SpreadsheetApp.newDataValidation().requireNumberBetween(0, 60).setAllowInvalid(false).build()
+  );
+
+  // Results
+  sh.getRange("A21").setValue("Random event:").setFontWeight("bold");
+  sh.getRange("B21").setBackground("#fefce8");
+
+  sh.getRange("D21").setValue("Month 4 results").setFontWeight("bold");
+  const labels = [
+    "Final demand:",
+    "Total candles available:",
+    "Candles sold:",
+    "Ad cost:",
+    "Revenue:",
+    "Money left:",
+    "Bankrupt?"
+  ];
+  let line = 22;
+  labels.forEach((t) => sh.getRange(`D${line++}`).setValue(t));
+  sh.getRange("D21:E28").setBackground("#ecfdf3");
+
+  // MCQs
+  sh.getRange("A31").setValue("Check your Month 4 understanding").setFontWeight("bold");
+
+  // Q1
+  addMCQ_ABCD_(
+    sh,
+    32,
+    "Q1. If your price increases, what generally happens to demand?",
+    ["Demand rises sharply", "Demand falls", "Demand becomes infinite", "Demand is guaranteed stable"],
+    "B33"
+  );
+
+  // Q2
+  addMCQ_ABCD_(
+    sh,
+    36,
+    "Q2. You double your ad spending. When will your demand rise?",
+    [
+      "Only if ads actually make people more aware",
+      "Always rises exactly by double",
+      "Never changes",
+      "Ads control the weather"
+    ],
+    "B37"
+  );
+
+  // Q3
+  addMCQ_ABCD_(
+    sh,
+    40,
+    "Q3. Why must stores be careful raising prices?",
+    [
+      "Higher prices always increase demand",
+      "Higher prices can reduce demand",
+      "Demand ignores prices",
+      "Suppliers get angry"
+    ],
+    "B41"
+  );
+
+  // Q4
+  addMCQ_ABCD_(
+    sh,
+    44,
+    "Q4. If you have low inventory but expect high demand, what should you consider?",
+    [
+      "Lowering price sharply",
+      "Raising price and/or increasing inventory",
+      "Ignoring inventory limits",
+      "Making customers wait months"
+    ],
+    "B45"
+  );
+
+  // Q5
+  addMCQ_ABCD_(
+    sh,
+    48,
+    "Q5. Ads are most effective when:",
+    [
+      "You overspend cash",
+      "They genuinely increase awareness",
+      "They reduce your price",
+      "They make your supplier richer"
+    ],
+    "B49"
+  );
+
+  // Q6
+  addMCQ_ABCD_(
+    sh,
+    52,
+    "Q6. Which mix often increases profit?",
+    [
+      "High costs + low prices",
+      "High prices + zero demand",
+      "Healthy demand + sustainable costs",
+      "Infinite ads"
+    ],
+    "B53"
+  );
+}
+
+function runMonth4() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(SHEET_CH4);
+  const ui = SpreadsheetApp.getUi();
+
+  const { email, name } = getStudentInfo_();
+  const row = getOrCreateStudentRow_(email, name);
+
+  const startCash = Number(sh.getRange("B5").getValue());
+  const startInv = Number(sh.getRange("B6").getValue());
+  const baseDem = Number(sh.getRange("B7").getValue());
+
+  const strat = sh.getRange("B12").getDisplayValue().trim().toUpperCase();
+  const price = Number(sh.getRange("B15").getValue());
+  const adSpend = Number(sh.getRange("B18").getValue());
+
+  if (!strat || isNaN(price) || isNaN(adSpend)) {
+    ui.alert("Fill strategy, price, and ad spending first.");
+    return;
+  }
+
+  // Strategy effects
+  let demandMult = strat === "A" ? 1.25 : strat === "B" ? 1.05 : 0.9;
+
+  // Price effect
+  let priceMult = price <= 10 ? 1.2 : price <= 14 ? 1.0 : 0.8;
+
+  // Ads effect
+  let adsMult = 1 + adSpend * 0.01;
+
+  // Event
+  const ev = getMonth4Event_();
+  const eventDelta = ev.demandDelta || 0;
+
+  const finalDemand = Math.round(
+    (baseDem + eventDelta) * demandMult * priceMult * adsMult
+  );
+
+  const totalInv = startInv;
+  const sold = Math.min(finalDemand, totalInv);
+  const revenue = sold * price;
+
+  const endCash = startCash - adSpend + revenue;
+  const bankrupt = endCash < 0;
+
+  // Write
+  sh.getRange("B21").setValue(ev.name + ": " + ev.description);
+  sh.getRange("E22").setValue(finalDemand);
+  sh.getRange("E23").setValue(totalInv);
+  sh.getRange("E24").setValue(sold);
+  sh.getRange("E25").setValue(adSpend);
+  sh.getRange("E26").setValue(revenue);
+  sh.getRange("E27").setValue(endCash);
+  sh.getRange("E28").setValue(bankrupt ? "YES" : "NO");
+
+  setStudentValue_(row, "Ch4_Strategy", strat);
+  setStudentValue_(row, "Ch4_Ads", adSpend);
+  setStudentValue_(row, "Ch4_Price", price);
+  setStudentValue_(row, "Ch4_Event", ev.name);
+  setStudentValue_(row, "Ch4_EndCash", endCash);
+  setStudentValue_(row, "Ch4_UnitsSold", sold);
+  touchStudent_(row);
+
+  ui.alert(
+    bankrupt
+      ? "⚠️ You went bankrupt in Month 4. Adjust and retry."
+      : "Month 4 simulation complete. Now answer MCQs."
+  );
+}
+
+function getCh4Explanation_(q, good) {
+  switch (q) {
+    case 1:
+      return good ? "Correct — higher price reduces demand." :
+        "Demand usually falls when price rises.";
+    case 2:
+      return good ? "Correct — ads only help if they increase awareness." :
+        "Doubling ad budget does not force demand to double.";
+    case 3:
+      return good ? "Exactly — higher price risks losing customers." :
+        "Customers respond to price changes.";
+    case 4:
+      return good ? "Right — low inventory requires raising price or increasing supply." :
+        "You cannot sell what you do not have.";
+    case 5:
+      return good ? "Correct — ads help when awareness grows." :
+        "Ads do not magically create demand without awareness.";
+    case 6:
+      return good ? "Yes — profit requires balancing demand and costs." :
+        "Infinite ads or extreme price choices rarely help profit.";
+    default:
+      return '';
+  }
+}
+
+function checkChapter4() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(SHEET_CH4);
+  const ui = SpreadsheetApp.getUi();
+
+  const { email, name } = getStudentInfo_();
+  const row = getOrCreateStudentRow_(email, name);
+  incrementAttempts_(row, "Ch4_Attempts");
+
+  const bankrupt = sh.getRange("E28").getDisplayValue().toUpperCase() === "YES";
+  if (bankrupt) {
+    setStudentValue_(row, "Ch4_Score", 0);
+    setStudentValue_(row, "Ch4_Passed", false);
+    setStudentValue_(row, 'Ch4_CheckedAt', timestamp_());
+    touchStudent_(row);
+    ui.alert("❌ Bankrupt. Adjust Month 4 before checking.");
+    return;
+  }
+
+  const ans = CH4_MCQ_CELLS.map((c) =>
+    sh.getRange(c).getDisplayValue().trim().toUpperCase()
+  );
+  if (ans.some((a) => !a)) {
+    ui.alert("Complete all MCQs.");
+    return;
+  }
+
+  let score = 0;
+  const fb = [];
+  for (let i = 0; i < 6; i++) {
+    const ok = ans[i] === CH4_CORRECT[i];
+    if (ok) score++;
+    fb.push({ n: i + 1, a: ans[i], ok, exp: getCh4Explanation_(i + 1, ok) });
+  }
+
+  const passed = score >= 5;
+  setStudentValue_(row, "Ch4_Score", score);
+  setStudentValue_(row, "Ch4_Passed", passed);
+  setStudentValue_(row, 'Ch4_CheckedAt', timestamp_());
+  touchStudent_(row);
+
+  if (passed) {
+    const ch5 = ss.getSheetByName(SHEET_CH5);
+    if (ch5)
+      ch5.getRange("A1")
+        .setValue("🔓 Chapter 5 — unlocked! Final month and wrap-up.")
+        .setFontWeight("bold")
+        .setFontColor(COLOR_PRIMARY)
+        .setFontSize(16);
+  }
+
+  ui.alert(
+    passed ? "✔️ Passed Chapter 4!" : "❌ Not passed. Check feedback email."
+  );
+
+  // Email
+  const fbRows = fb
+    .map(
+      (f) =>
+        `<tr><td>${f.n}</td><td>${f.a}</td><td>${
+          f.ok ? "Correct" : "Incorrect"
+        }</td><td>${f.exp}</td></tr>`
+    )
+    .join("");
+
+  const inner = `
+    <h2>Chapter 4 Results — CandleCart.com</h2>
+    <p>Your score: <b>${score}/6</b></p>
+    <table border="1" cellpadding="6" style="border-collapse:collapse;">
+      <tr><th>Q</th><th>Your Answer</th><th>Result</th><th>Explanation</th></tr>
+      ${fbRows}
+    </table>
+    <p style="margin-top:10px;font-size:11px;color:#9ca3af;">Checked at: ${timestamp_()}</p>
+  `;
+  sendStyledEmail_(email, "BOW Chapter 4 Results", inner);
+}
+
+// ---------- CHAPTER 5 — LAYOUT, RUN, CHECK ----------
+
+const CH5_MCQ_CELLS = ["B28", "B34", "B40", "B46", "B52", "B58"];
+const CH5_CORRECT   = ["B", "A", "B", "A", "B", "C"];
+
+function buildChapter5Layout_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(SHEET_CH5);
+  if (!sh) return;
+
+  styleChapterSheet_(sh);
+
+  sh.getRange("A1")
+    .setValue("Chapter 5 — Final Month and Wrap-Up (CandleCart.com)")
+    .setFontSize(16)
+    .setFontWeight("bold")
+    .setFontColor(COLOR_PRIMARY);
+
+  sh.getRange("A2").setValue(
+    "Month 5 includes a small progressive tax and one last random event. " +
+    "Your final decisions determine your total success."
+  ).setWrap(true);
+
+  // RECAP SECTION
+  sh.getRange("A4").setValue("Recap from Month 4").setFontWeight("bold");
+  sh.getRange("A5").setValue("Cash entering Month 5:");
+  sh.getRange("B5").setFormula(`='${SHEET_CH4}'!E27`);
+  sh.getRange("A6").setValue("Inventory entering Month 5:");
+  sh.getRange("B6").setFormula(`='${SHEET_CH4}'!E23 - '${SHEET_CH4}'!E24`);
+  sh.getRange("A7").setValue("Baseline demand for Month 5:");
+  sh.getRange("B7").setValue(45);
+
+  // STRATEGY SECTION
+  sh.getRange("A10").setValue("Step 1 — Choose your final-month strategy").setFontWeight("bold");
+  sh.getRange("A11").setValue("A = Final push, B = Balanced, C = Conservative").setWrap(true);
+  sh.getRange("A12").setValue("Strategy (A/B/C):");
+  const strat = sh.getRange("B12");
+  setABCValidation_(strat);
+
+  // RANDOM EVENT + RESULTS
+  sh.getRange("A15").setValue("Random event this month:").setFontWeight("bold");
+  sh.getRange("B15").setBackground("#fefce8");
+
+  sh.getRange("D15").setValue("Month 5 results").setFontWeight("bold");
+  const labels = [
+    "Final demand:",
+    "Total inventory:",
+    "Units sold:",
+    "Revenue:",
+    "Tax owed:",
+    "Final money:",
+    "Bankrupt?"
+  ];
+
+  let r = 16;
+  labels.forEach(label => {
+    sh.getRange(`D${r}`).setValue(label);
+    r++;
+  });
+  sh.getRange("D15:E23").setBackground("#ecfdf3");
+
+  // MCQs
+  sh.getRange("A26").setValue("Check your Month 5 understanding").setFontWeight("bold");
+
+  // Q1
+  addMCQ_ABCD_(
+    sh,
+    27,
+    "Q1. A progressive tax means:",
+    [
+      "Tax rate decreases as income rises",
+      "Tax rate increases as income rises",
+      "Everyone pays the same amount",
+      "Taxes do not apply to small online stores"
+    ],
+    "B28"
+  );
+
+  // Q2
+  addMCQ_ABCD_(
+    sh,
+    33,
+    "Q2. Why do small businesses care about progressive taxes?",
+    [
+      "Taxes affect leftover cash",
+      "Taxes control customer behavior",
+      "Taxes determine candle scents",
+      "Taxes are optional"
+    ],
+    "B34"
+  );
+
+  // Q3
+  addMCQ_ABCD_(
+    sh,
+    39,
+    "Q3. If demand spikes but inventory is low, what limits sales?",
+    [
+      "Demand becomes irrelevant",
+      "Inventory limits sales",
+      "Tax rate becomes zero",
+      "Price automatically rises"
+    ],
+    "B40"
+  );
+
+  // Q4
+  addMCQ_ABCD_(
+    sh,
+    45,
+    "Q4. A risky final-push strategy is an example of:",
+    [
+      "High-risk / high-reward behavior",
+      "Ignoring incentives",
+      "Guaranteed success",
+      "Progressive taxation"
+    ],
+    "B46"
+  );
+
+  // Q5
+  addMCQ_ABCD_(
+    sh,
+    51,
+    "Q5. Ending Month 5 with exactly $0 after taxes means:",
+    [
+      "Strong financial flexibility",
+      "No safety cushion",
+      "Unlimited scaling ability",
+      "Demand becomes infinite"
+    ],
+    "B52"
+  );
+
+  // Q6
+  addMCQ_ABCD_(
+    sh,
+    57,
+    "Q6. Which pair best supports long-term success?",
+    [
+      "Zero cash + maximum risk",
+      "Unstable demand + high costs",
+      "Reliable demand + controlled costs",
+      "Ignoring taxes + ignoring customers"
+    ],
+    "B58"
+  );
+}
+
+function runMonth5() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(SHEET_CH5);
+  const ui = SpreadsheetApp.getUi();
+
+  const { email, name } = getStudentInfo_();
+  const row = getOrCreateStudentRow_(email, name);
+
+  const startCash = Number(sh.getRange("B5").getValue());
+  const startInv = Number(sh.getRange("B6").getValue());
+  const baseDem = Number(sh.getRange("B7").getValue());
+
+  const strat = sh.getRange("B12").getDisplayValue().trim().toUpperCase();
+  if (!strat) {
+    ui.alert("Choose a strategy (A/B/C) before running Month 5.");
+    return;
+  }
+
+  // Strategy multipliers
+  let demandMult = strat === "A" ? 1.2 : strat === "B" ? 1.0 : 0.85;
+
+  // Random event
+  const ev = getMonth5Event_();
+  const taxCredit = ev.taxCredit || 0;
+  sh.getRange("B15").setValue(`${ev.name}: ${ev.description}`);
+
+  // Demand calculation
+  const finalDemand = Math.round(baseDem * demandMult);
+  const unitsSold = Math.min(finalDemand, startInv);
+  const price = 14;
+  const revenue = unitsSold * price;
+
+  // Progressive tax
+  let taxable = Math.max(0, revenue - 80);
+  let tax = taxable * 0.10 - taxCredit;
+  if (tax < 0) tax = 0;
+
+  const endCash = startCash + revenue - tax;
+  const bankrupt = endCash < 0;
+
+  // Write results
+  sh.getRange("E16").setValue(finalDemand);
+  sh.getRange("E17").setValue(startInv);
+  sh.getRange("E18").setValue(unitsSold);
+  sh.getRange("E19").setValue(revenue);
+  sh.getRange("E20").setValue(tax);
+  sh.getRange("E21").setValue(endCash);
+  sh.getRange("E22").setValue(bankrupt ? "YES" : "NO");
+
+  // StudentData log
+  setStudentValue_(row, "Ch5_Strategy", strat);
+  setStudentValue_(row, "Ch5_Event", ev.name);
+  setStudentValue_(row, "Ch5_EndCash", endCash);
+  setStudentValue_(row, "Ch5_TaxPaid", tax);
+  touchStudent_(row);
+
+  ui.alert(
+    bankrupt
+      ? "⚠️ You went bankrupt in Month 5. Adjust and try again."
+      : "Month 5 simulation complete! Answer MCQs, then Check Chapter 5."
+  );
+}
+
+function getCh5Explanation_(q, ok) {
+  switch (q) {
+    case 1:
+      return ok
+        ? "Correct — progressive tax rates rise as income rises."
+        : "A progressive tax means higher income → higher tax rate.";
+    case 2:
+      return ok
+        ? "Correct — taxes reduce leftover cash for decisions."
+        : "Small businesses care because taxes affect profit and options.";
+    case 3:
+      return ok
+        ? "Correct — inventory always caps how much you can sell."
+        : "Even huge demand cannot create extra inventory.";
+    case 4:
+      return ok
+        ? "Right — this is classic high-risk/high-reward behavior."
+        : "This is about risk, not guaranteed outcomes.";
+    case 5:
+      return ok
+        ? "Correct — ending with $0 means no safety buffer."
+        : "A business with no cash cushion is vulnerable.";
+    case 6:
+      return ok
+        ? "Correct — sustainable success requires stable demand and controlled costs."
+        : "The incorrect answers create long-term instability.";
+    default:
+      return '';
+  }
+}
+
+function checkChapter5() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(SHEET_CH5);
+  const ui = SpreadsheetApp.getUi();
+
+  const { email, name } = getStudentInfo_();
+  const row = getOrCreateStudentRow_(email, name);
+  incrementAttempts_(row, "Ch5_Attempts");
+
+  const bankrupt = sh.getRange("E22").getDisplayValue().toUpperCase() === "YES";
+  if (bankrupt) {
+    setStudentValue_(row, "Ch5_Score", 0);
+    setStudentValue_(row, "Ch5_Passed", false);
+    setStudentValue_(row, 'Ch5_CheckedAt', timestamp_());
+    touchStudent_(row);
+    ui.alert("❌ You went bankrupt. Fix your Month 5 choices and try again.");
+    return;
+  }
+
+  const answers = CH5_MCQ_CELLS.map(c =>
+    sh.getRange(c).getDisplayValue().trim().toUpperCase()
+  );
+
+  if (answers.some(a => !a)) {
+    ui.alert("You left some MCQs blank. Answer all 6 before checking.");
+    return;
+  }
+
+  let score = 0;
+  const feedback = [];
+
+  for (let i = 0; i < 6; i++) {
+    const correct = answers[i] === CH5_CORRECT[i];
+    if (correct) score++;
+    feedback.push({
+      n: i + 1,
+      student: answers[i],
+      correct,
+      explanation: getCh5Explanation_(i + 1, correct)
+    });
+  }
+
+  const passed = score >= 5;
+  setStudentValue_(row, "Ch5_Score", score);
+  setStudentValue_(row, "Ch5_Passed", passed);
+  setStudentValue_(row, 'Ch5_CheckedAt', timestamp_());
+  touchStudent_(row);
+
+  ui.alert(
+    passed
+      ? "🎉 You passed Chapter 5! Run the Final Completion Check to get your Golden Ticket!"
+      : "❌ Not passed. Check your feedback email and try again."
+  );
+
+  // EMAIL FEEDBACK
+  const rows = feedback.map(f => `
+    <tr>
+      <td>Q${f.n}</td>
+      <td>${f.student}</td>
+      <td style="color:${f.correct ? COLOR_CORRECT : COLOR_INCORRECT};font-weight:bold;">
+        ${f.correct ? "Correct" : "Incorrect"}
+      </td>
+      <td>${f.explanation}</td>
+    </tr>
+  `).join("");
+
+  const inner = `
+    <h2>Chapter 5 Results — CandleCart.com</h2>
+    <p>Your score: <b>${score}/6</b></p>
+    <table border="1" cellpadding="6" style="border-collapse:collapse;">
+      <tr><th>Q</th><th>Your Answer</th><th>Result</th><th>Explanation</th></tr>
+      ${rows}
+    </table>
+    <p style="margin-top:10px;font-size:11px;color:#9ca3af;">Checked at: ${timestamp_()}</p>
+  `;
+
+  sendStyledEmail_(email, "BOW Chapter 5 Results", inner);
+}
+
+// ---------- FINAL COMPLETION + CLAIM CODES + GLOBAL SETUP ----------
+
+function assignClaimCode_(row) {
+  const sh = getStudentSheet_();
+  const col = getColumnIndex_('FinalClaimCode');
+  if (!col) return '';
+  const existing = sh.getRange(row, col).getValue();
+  if (existing) return existing;
+  const code = CLAIM_CODES[Math.floor(Math.random() * CLAIM_CODES.length)];
+  sh.getRange(row, col).setValue(code);
+  return code;
+}
+
+function checkFinalCompletion() {
+  const { email, name } = getStudentInfo_();
+  const row = getOrCreateStudentRow_(email, name);
+  const sh = getStudentSheet_();
+  const ui = SpreadsheetApp.getUi();
+
+  for (let ch = 1; ch <= 5; ch++) {
+    const passedCol = getColumnIndex_(`Ch${ch}_Passed`);
+    const val = passedCol ? sh.getRange(row, passedCol).getValue() : null;
+    if (!val) {
+      ui.alert(`❌ You must pass all chapters before getting your Golden Ticket.\n\nChapter ${ch} is not marked as passed yet.`);
+      return;
+    }
+  }
+
+  const code = assignClaimCode_(row);
+  touchStudent_(row);
+
+  const inner = `
+    <div style="text-align:center;margin-bottom:16px;">
+      <div style="font-size:12px;letter-spacing:.18em;color:#6b7280;text-transform:uppercase;">BOW SPORTS CAPITAL</div>
+      <h2 style="margin:6px 0;font-size:24px;color:${COLOR_DARK_GOLD};">🎫 Golden Ticket — Final Completion</h2>
+    </div>
+    <div style="margin:16px 0;padding:16px;border-radius:16px;
+                background:linear-gradient(135deg,${COLOR_GOLD},#fef3c7);
+                border:2px solid ${COLOR_DARK_GOLD};
+                box-shadow:0 12px 30px rgba(180,83,9,0.35);">
+      <p style="margin:0 0 8px 0;font-size:14px;color:#111827;">Congratulations, <b>${clean_(name)}</b>! 🎉</p>
+      <p style="margin:0 0 8px 0;font-size:14px;color:#111827;">
+        You finished all 5 months of the CandleCart.com simulator and passed every chapter.
+      </p>
+      <p style="margin:0 0 6px 0;font-size:13px;color:#374151;">
+        This is your official <b>Golden Ticket Claim Code</b>:
+      </p>
+      <div style="margin-top:6px;padding:12px 16px;border-radius:999px;
+                  background:white;color:${COLOR_DARK_GOLD};
+                  font-size:20px;font-weight:700;letter-spacing:.12em;">
+        ${code}
+      </div>
+      <p style="margin:12px 0 0 0;font-size:12px;color:#4b5563;">
+        Save this code. Your teacher may ask you to submit it as proof that you completed the whole game.
+      </p>
+    </div>
+    <p style="font-size:12px;color:#6b7280;margin-top:16px;">
+      Behind this Golden Ticket: <b>budget constraint</b>, <b>opportunity cost</b>, <b>incentives</b>, <b>marginal and fixed costs</b>, <b>progressive tax</b>, and <b>option value</b> — all learned by running your own online business.
+    </p>
+    <p style="margin-top:10px;font-size:11px;color:#9ca3af;">Completed at: ${timestamp_()}</p>
+  `;
+  sendStyledEmail_(email, '🎫 Your BOW Golden Ticket — Final Claim Code', inner);
+  ui.alert('🎫 Golden Ticket sent! Check your email for your final claim code.');
+}
+
+function setupAllChapterLayouts() {
+  setupStudentData_();
+  buildChapter1Layout_();
+  buildChapter2Layout_();
+  buildChapter3Layout_();
+  buildChapter4Layout_();
+  buildChapter5Layout_();
+  SpreadsheetApp.getUi().alert(
+    'All chapters and StudentData have been (re)built.\nStart at Chapter 1 and play through the CandleCart.com simulator.'
+  );
+}
